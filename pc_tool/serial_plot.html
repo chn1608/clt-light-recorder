@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能光照记录仪 · 串口曲线工具</title>
+<style>
+  :root{
+    --bg:#0b1020; --panel:#121a2e; --line:#27324b; --text:#e5eefc;
+    --muted:#91a3c0; --cyan:#67e8f9; --green:#4ade80; --red:#fb7185;
+    --yellow:#fbbf24; --blue:#60a5fa;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:linear-gradient(160deg,#070b16,#101a30 60%,#0a1020);
+       color:var(--text);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;min-height:100vh}
+  header{padding:18px 24px 8px;display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+  h1{font-size:20px;margin:0;letter-spacing:.3px}
+  .sub{color:var(--muted);font-size:12px}
+  main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;padding:10px 24px 24px}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:rgba(18,26,46,.92);border:1px solid var(--line);border-radius:14px;
+        box-shadow:0 8px 30px rgba(0,0,0,.25)}
+  .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--line)}
+  button,select{background:#1b2742;color:var(--text);border:1px solid #33415f;border-radius:9px;
+        padding:8px 12px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--cyan)}
+  button.primary{background:#0e7490;border-color:#22d3ee}
+  button.danger{background:#7f1d1d;border-color:#fb7185}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  #status{margin-left:auto;font-size:12px;color:var(--muted)}
+  #status.ok{color:var(--green)} #status.err{color:var(--red)}
+  .canvas-wrap{padding:12px}
+  canvas{width:100%;height:520px;display:block;border-radius:10px;background:#0a1020}
+  .hint{padding:0 14px 14px;color:var(--muted);font-size:12px}
+  .notice{margin:10px 14px 0;padding:9px 12px;border-radius:9px;background:#13233d;border:1px solid #2b4a73;
+          color:#bfdbfe;font-size:12px;line-height:1.6}
+  .notice b{color:#fde68a}
+  aside{padding:16px}
+  aside h2{font-size:14px;margin:0 0 12px;color:var(--muted);font-weight:600;letter-spacing:.5px}
+  .stat{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed #20304c;font-size:13px}
+  .stat:last-child{border-bottom:0}
+  .stat b{color:var(--cyan);font-weight:600}
+  .eq{margin:14px 0;padding:10px;border-radius:9px;background:#0c1526;border:1px solid #1e2d49;
+      color:var(--green);font-family:Consolas,monospace;font-size:13px;word-break:break-all}
+  .legend{display:flex;flex-direction:column;gap:7px;margin-top:12px;color:var(--muted);font-size:12px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px}
+  .dot.p{background:var(--cyan)} .dot.f{background:var(--red)} .dot.t{background:var(--yellow)}
+  footer{padding:0 24px 22px;color:#7285a6;font-size:12px}
+  code{color:#c4b5fd}
+</style>
+</head>
+<body>
+<header>
+  <h1>智能光照记录仪 · 串口曲线工具</h1>
+  <span class="sub">数据点由 STM32 经 USB-TTL 发送，PC 端做线性拟合</span>
+</header>
+
+<main>
+  <section class="card">
+    <div class="toolbar">
+      <button id="connectBtn" class="primary">连接串口</button>
+      <button id="disconnectBtn" disabled>断开</button>
+      <select id="baud">
+        <option value="115200" selected>115200</option>
+        <option value="230400">230400</option>
+        <option value="9600">9600</option>
+      </select>
+      <button id="clearBtn">清空</button>
+      <button id="demoBtn">载入示例</button>
+      <button id="exportBtn">导出 CSV</button>
+      <span id="status">未连接</span>
+    </div>
+    <div class="notice">
+      <b>连接步骤：</b>点“连接串口” → 在浏览器弹窗中<b>先单击一下 USB-SERIAL (COMx) 这一行</b>（选中会高亮）→ 再点“连接”。
+      按钮灰色表示还没有选中端口。若仍失败，请关闭 SSCOM/XCOM/Arduino 等占用 COMx 的程序，拔插 USB-TTL 后重试。
+    </div>
+    <div class="canvas-wrap"><canvas id="plot"></canvas></div>
+    <div class="hint">
+      协议：<code>BEGIN,T1,T2</code> / <code>P,秒,光照ADC,T1,T2</code> / <code>END,点数,总秒数</code>，115200 8N1。
+      只识别这三类行，开机日志自动忽略。请用 Chrome/Edge 打开。
+    </div>
+  </section>
+
+  <aside class="card">
+    <h2>实时统计</h2>
+    <div class="stat"><span>数据点</span><b id="pointCount">0</b></div>
+    <div class="stat"><span>T1 下限</span><b id="t1">--</b></div>
+    <div class="stat"><span>T2 上限</span><b id="t2">--</b></div>
+    <div class="stat"><span>当前光照</span><b id="current">--</b></div>
+    <div class="stat"><span>最大值</span><b id="maxY">--</b></div>
+    <div class="stat"><span>最小值</span><b id="minY">--</b></div>
+    <div class="eq" id="fitEq">y = --</div>
+    <div class="stat"><span>拟合 R²</span><b id="r2">--</b></div>
+    <div class="legend">
+      <div><span class="dot p"></span>串口数据点</div>
+      <div><span class="dot f"></span>PC 线性拟合</div>
+      <div><span class="dot t"></span>T1 / T2 阈值</div>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  提示：Web Serial 需要 Chrome/Edge 89+。若直接双击 HTML 无法使用串口，请运行同目录的
+  <code>start_server.bat</code>，再访问 <code>http://localhost:8000/serial_plot.html</code>。
+</footer>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const canvas = $("plot");
+  const ctx = canvas.getContext("2d");
+
+  let points = [];
+  let t1 = 800;
+  let t2 = 2500;
+  let fit = null;
+  let port = null;
+  let reader = null;
+  let reading = false;
+  let buffer = "";
+  const MAX_POINTS = 6000;
+
+  function setStatus(text, kind) {
+    const el = $("status");
+    el.textContent = text;
+    el.className = kind || "";
+  }
+
+  function setConnected(on) {
+    $("connectBtn").disabled = on;
+    $("disconnectBtn").disabled = !on;
+    $("baud").disabled = on;
+  }
+
+  function computeFit() {
+    const n = points.length;
+    if (n < 2) { fit = null; return; }
+    let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const p of points) {
+      sx += p.t; sy += p.y; sxx += p.t * p.t; sxy += p.t * p.y;
+    }
+    const den = n * sxx - sx * sx;
+    if (Math.abs(den) < 1e-9) { fit = null; return; }
+    const a = (n * sxy - sx * sy) / den;
+    const b = (sy - a * sx) / n;
+    let ssr = 0, sst = 0;
+    const my = sy / n;
+    for (const p of points) {
+      const e = p.y - (a * p.t + b);
+      ssr += e * e;
+      sst += (p.y - my) * (p.y - my);
+    }
+    const r2 = (sst < 1e-9) ? 1 : Math.max(0, 1 - ssr / sst);
+    fit = { a, b, r2 };
+  }
+
+  function resizeCanvas() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(600, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(300, Math.floor(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  function draw() {
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
+    if (W < 20 || H < 20) return;
+    const m = { l: 62, r: 26, t: 26, b: 46 };
+    const pw = W - m.l - m.r;
+    const ph = H - m.t - m.b;
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#0a1020";
+    ctx.fillRect(0, 0, W, H);
+
+    const maxT = Math.max(5, ...points.map(p => p.t));
+    const xmax = Math.ceil(maxT * 1.05);
+    const ymax = 4095;
+
+    const X = (t) => m.l + (t / xmax) * pw;
+    const Y = (v) => m.t + ph - (Math.max(0, Math.min(4095, v)) / ymax) * ph;
+
+    // grid
+    ctx.strokeStyle = "#1b2a45";
+    ctx.lineWidth = 1;
+    ctx.fillStyle = "#8094b5";
+    ctx.font = "12px Consolas, monospace";
+    for (let i = 0; i <= 5; i++) {
+      const yy = m.t + (ph * i) / 5;
+      ctx.beginPath(); ctx.moveTo(m.l, yy); ctx.lineTo(m.l + pw, yy); ctx.stroke();
+      const val = Math.round(4095 * (1 - i / 5));
+      ctx.fillText(String(val), 8, yy + 4);
+    }
+    for (let i = 0; i <= 5; i++) {
+      const xx = m.l + (pw * i) / 5;
+      ctx.beginPath(); ctx.moveTo(xx, m.t); ctx.lineTo(xx, m.t + ph); ctx.stroke();
+      const val = (xmax * i / 5).toFixed(0);
+      ctx.fillText(val, xx - 8, H - 22);
+    }
+    ctx.fillStyle = "#8094b5";
+    ctx.fillText("时间 / s", m.l + pw / 2 - 24, H - 4);
+    ctx.fillText("光照 ADC", m.l, 14);
+
+    // thresholds
+    const drawThreshold = (val, color, label) => {
+      if (!Number.isFinite(val) || val <= 0 || val >= 4095) return;
+      const yy = Y(val);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(m.l, yy); ctx.lineTo(m.l + pw, yy); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = color;
+      ctx.fillText(label, m.l + pw - 22, Math.max(m.t + 12, yy - 5));
+    };
+    drawThreshold(t1, "#fbbf24", "T1");
+    drawThreshold(t2, "#f59e0b", "T2");
+
+    // fit line
+    if (fit && points.length >= 2) {
+      const x0 = 0;
+      const x1 = xmax;
+      const y0 = fit.a * x0 + fit.b;
+      const y1 = fit.a * x1 + fit.b;
+      ctx.strokeStyle = "#fb7185";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(X(x0), Y(y0));
+      ctx.lineTo(X(x1), Y(y1));
+      ctx.stroke();
+    }
+
+    // points
+    if (points.length) {
+      ctx.fillStyle = "#67e8f9";
+      for (const p of points) {
+        const px = X(p.t);
+        const py = Y(p.y);
+        ctx.beginPath();
+        ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "15px 'Microsoft YaHei', sans-serif";
+      ctx.fillText("等待数据点…… 连接串口后开始记录，或点“载入示例”", m.l + 30, m.t + ph / 2);
+    }
+
+    // frame
+    ctx.strokeStyle = "#33415f";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(m.l, m.t, pw, ph);
+  }
+
+  function updateStats() {
+    const fmtInt = (v) => Number.isFinite(v) ? String(Math.round(v)) : "--";
+    $("pointCount").textContent = String(points.length);
+    $("t1").textContent = fmtInt(t1);
+    $("t2").textContent = fmtInt(t2);
+    $("current").textContent = points.length ? fmtInt(points[points.length - 1].y) : "--";
+    if (points.length) {
+      let mn = 4095, mx = 0;
+      for (const p of points) { if (p.y < mn) mn = p.y; if (p.y > mx) mx = p.y; }
+      $("minY").textContent = fmtInt(mn);
+      $("maxY").textContent = fmtInt(mx);
+    } else {
+      $("minY").textContent = "--";
+      $("maxY").textContent = "--";
+    }
+    if (fit) {
+      $("fitEq").textContent = `y = ${fit.a.toFixed(3)} x + ${fit.b.toFixed(1)}`;
+      $("r2").textContent = fit.r2.toFixed(5);
+    } else {
+      $("fitEq").textContent = "y = --";
+      $("r2").textContent = "--";
+    }
+  }
+
+  function redraw() {
+    computeFit();
+    updateStats();
+    draw();
+  }
+
+  function handleLine(raw) {
+    const line = raw.trim();
+    if (!line) return;
+    const parts = line.split(",");
+    if (parts[0] === "BEGIN" && parts.length >= 3) {
+      t1 = Number(parts[1]);
+      t2 = Number(parts[2]);
+      points = [];
+      fit = null;
+      redraw();
+      return;
+    }
+    if (parts[0] === "P" && parts.length >= 5) {
+      const t = Number(parts[1]);
+      const y = Number(parts[2]);
+      if (!Number.isFinite(t) || !Number.isFinite(y)) return;
+      t1 = Number(parts[3]);
+      t2 = Number(parts[4]);
+      points.push({ t, y });
+      if (points.length > MAX_POINTS) points.splice(0, points.length - MAX_POINTS);
+      redraw();
+      return;
+    }
+    if (parts[0] === "END") {
+      redraw();
+    }
+  }
+
+  async function readLoop() {
+    const decoder = new TextDecoder();
+    try {
+      while (reading) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, idx).replace(/\r$/, "");
+          buffer = buffer.slice(idx + 1);
+          handleLine(line);
+        }
+      }
+    } catch (e) {
+      if (reading) setStatus("串口读取失败：" + e.message, "err");
+    } finally {
+      try { reader.releaseLock(); } catch (_) {}
+    }
+  }
+
+  async function connect() {
+    if (!("serial" in navigator)) {
+      setStatus("当前浏览器不支持 Web Serial，请用 Chrome/Edge", "err");
+      return;
+    }
+    try {
+      port = await navigator.serial.requestPort();
+      const baud = Number($("baud").value) || 115200;
+      await port.open({ baudRate: baud, dataBits: 8, stopBits: 1, parity: "none", flowControl: "none" });
+      reader = port.readable.getReader();
+      reading = true;
+      setConnected(true);
+      setStatus("已连接 " + baud + " 8N1，等待数据", "ok");
+      readLoop();
+    } catch (e) {
+      if (e && e.name === "NotFoundError") {
+        setStatus("未选择端口：请在弹窗里单击 COMx 一行，再点“连接”", "err");
+      } else if (e && (e.name === "InvalidStateError" || e.name === "NetworkError")) {
+        setStatus("端口被占用或无法打开：关闭其他串口助手后重试", "err");
+      } else {
+        setStatus("连接失败：" + (e && e.message ? e.message : e), "err");
+      }
+      await closePort();
+    }
+  }
+
+  async function closePort() {
+    reading = false;
+    try { if (reader) await reader.cancel(); } catch (_) {}
+    try { if (port) await port.close(); } catch (_) {}
+    reader = null;
+    port = null;
+    setConnected(false);
+  }
+
+  async function disconnect() {
+    await closePort();
+    setStatus("未连接");
+  }
+
+  function clearData() {
+    points = [];
+    fit = null;
+    redraw();
+  }
+
+  function demo() {
+    points = [];
+    const base = 1200;
+    for (let i = 0; i <= 30; i++) {
+      const t = i * 2;
+      const y = Math.max(80, Math.min(4000,
+        base + i * 38 + Math.sin(i / 2.2) * 250 + (i % 3) * 55));
+      points.push({ t, y });
+    }
+    t1 = 1556;
+    t2 = 3014;
+    redraw();
+    setStatus("示例数据；连接串口后开始记录", "ok");
+  }
+
+  function exportCsv() {
+    if (!points.length) { setStatus("没有数据可导出", "err"); return; }
+    const lines = ["time_s,light_adc,t1,t2"];
+    for (const p of points) lines.push(`${p.t},${p.y},${t1},${t2}`);
+    const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "light_points.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  $("connectBtn").addEventListener("click", connect);
+  $("disconnectBtn").addEventListener("click", disconnect);
+  $("clearBtn").addEventListener("click", clearData);
+  $("demoBtn").addEventListener("click", demo);
+  $("exportBtn").addEventListener("click", exportCsv);
+  window.addEventListener("resize", resizeCanvas);
+
+  resizeCanvas();
+  updateStats();
+  if (location.hash === "#demo") demo();
+})();
+</script>
+</body>
+</html>

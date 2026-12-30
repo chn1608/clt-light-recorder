@@ -1,0 +1,9 @@
+# Local IDE settings and build outputs
+MDK-ARM/LightRecorder/
+MDK-ARM/*.uvoptx
+MDK-ARM/*.uvguix*
+STM32CubeIDE/Debug/
+STM32CubeIDE/Release/
+android_app/build/
+android_app/debug.keystore
+android_app/LightRecorderRemote.apk
